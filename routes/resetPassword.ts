@@ -14,8 +14,6 @@ import * as security from '../lib/insecurity'
 import { UserModel } from '../models/user'
 import { issueResetToken, consumeResetToken } from '../lib/passwordReset'
 
-/* T06 fix, step 1: ask for a one-time reset token. The answer is always the same,
- * so the endpoint cannot be used to enumerate registered e-mails. */
 export function requestPasswordReset () {
   return async ({ body }: Request, res: Response, next: NextFunction) => {
     try {
@@ -50,7 +48,6 @@ export function resetPassword () {
       res.status(401).send(res.__('New and repeated password do not match.'))
       return
     }
-    // T06 fix, step 2: without a valid one-time token from the e-mail the security answer is not even checked
     if (!consumeResetToken(email, resetToken)) {
       res.status(401).send(res.__('Invalid or expired password reset token.'))
       return

@@ -1,15 +1,4 @@
 #!/usr/bin/env python3
-"""Поштучний тріаж знахідок Semgrep, npm audit і Gitleaks (РГР, варіант 19).
-
-Використання: python3 lab06_scanners/triage.py
-Читає lab06_scanners/{before,after}/*.json і пише lab06_scanners/triage/*.csv та summary.json.
-Рішення для кожної знахідки ухвалено вручну під час аналізу коду; тут вони записані як
-правила «правило + файл (+ рядок) -> вердикт, обґрунтування», щоб тріаж був відтворюваним
-і застосовувався однаково до звітів «до» і «після».
-
-Вердикти: TP — істинна; FP — хибнопозитивна; TP-NR — істинна для залежності, але вразливий код
-не досяжний у цьому застосунку (з обґрунтуванням). Профіль: AUTH — у межах профілю «автентифікація».
-"""
 import csv
 import json
 import os
@@ -25,9 +14,7 @@ def load(phase, name):
         return json.load(f)
 
 
-# ---------------------------------------------------------------- Semgrep
 SEMGREP_RULES = [
-    # (rule regex, path regex, verdict, profile, threat, rationale)
     (r'^(private-key|hardcoded-private-key)$', r'lib/insecurity\.ts', 'TP', 'AUTH', 'T02',
      'Приватний RSA-ключ підпису JWT записаний у коді; підтверджено підробкою токена (етап 3).'),
     (r'^weak-hash-md5$', r'lib/insecurity\.ts', 'TP', 'AUTH', 'T03',
@@ -98,8 +85,7 @@ def semgrep_rows(phase):
     return rows
 
 
-# ---------------------------------------------------------------- npm audit
-CVE = {  # перевірено за GitHub Advisory Database / NVD
+CVE = {
     'GHSA-c7hr-j4mj-j2w6': 'CVE-2015-9235', 'GHSA-8cf7-32gw-wr33': 'CVE-2022-23539', 'GHSA-hjrf-2m68-5959': 'CVE-2022-23541',
     'GHSA-qwph-4952-7xr6': 'CVE-2022-23540', 'GHSA-6g6m-m6h5-w9gf': 'CVE-2020-15084', 'GHSA-gjcw-v447-2w7q': 'CVE-2016-1000223',
     'GHSA-869p-cjfg-cm3x': 'CVE-2025-65945', 'GHSA-xwcq-pm8m-c4vf': 'CVE-2023-46233', 'GHSA-87vv-r9j6-g5qv': 'CVE-2017-18214',
@@ -144,7 +130,6 @@ def npm_rows(phase):
     return rows
 
 
-# ---------------------------------------------------------------- Gitleaks
 GL = [
     (r'^lib/insecurity\.ts$', 'private-key', 'TP', 'AUTH', 'T02', 'Діючий приватний ключ підпису JWT у коді застосунку.'),
     (r'^(infrastructure/)?terraform/networking\.tf$', 'private-key', 'TP', 'AUTH', 'T02',

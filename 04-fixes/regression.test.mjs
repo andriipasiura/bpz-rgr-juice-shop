@@ -1,13 +1,3 @@
-// Регресійні тести етапу 4 РГР (варіант 19, профіль «автентифікація»).
-// Запуск (сервер щойно перезапущено, бо ліміти частоти зберігаються в пам'яті):
-//   node --test --test-concurrency=1 04-fixes/regression.test.mjs
-// Змінні середовища: BASE_URL (типово http://127.0.0.1:3000), MAIL_OUTBOX (шлях до logs/mail-outbox.jsonl
-// застосунку; якщо файлу немає — читається через `docker compose exec`).
-//
-// Кожен тест ПОВТОРЮЄ ЕКСПЛОЙТ з етапу 3 і перевіряє не лише код відповіді, а й те, що атака
-// не мала ефекту (пароль не змінився, токен не дає доступу, ключ ліміту не обходиться тощо).
-// Тести виконуються послідовно: перевірки лімітів частоти (T04, T06-XFF) стоять останніми.
-
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
@@ -19,9 +9,8 @@ import { fileURLToPath } from 'node:url'
 const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:3000'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const ADMIN = { email: 'admin@juice-sh.op', password: 'Adm1n-Jsh!$ecure_2026_Kx9' }
-const RUN = crypto.randomBytes(4).toString('hex') // унікальні e-mail для кожного прогону
+const RUN = crypto.randomBytes(4).toString('hex')
 
-// ---------- допоміжні функції ----------
 async function login (email, password, headers = {}) {
   const res = await fetch(`${BASE}/rest/user/login`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify({ email, password })
@@ -60,7 +49,6 @@ function signRS256 (payload, privateKeyPem) {
   return `${input}.${crypto.sign('RSA-SHA256', Buffer.from(input), privateKeyPem).toString('base64url')}`
 }
 
-// Старий (скомпрометований) приватний ключ Juice Shop береться з експлойту етапу 3, а не дублюється тут.
 function oldLeakedKey () {
   const src = fs.readFileSync(path.join(ROOT, 'lab05_manual', 'forge.js'), 'utf8')
   const m = src.match(/'(-----BEGIN RSA PRIVATE KEY-----[^']+-----END RSA PRIVATE KEY-----)'/)
@@ -78,7 +66,6 @@ function readOutbox () {
 
 const randomIp = () => `203.0.113.${1 + Math.floor(Math.random() * 250)}`
 
-// ---------- спільний стан ----------
 let adminToken
 const alice = { email: `alice.${RUN}@test.local`, password: 'Same-Passw0rd!', answer: 'Blue' }
 const bob = { email: `bob.${RUN}@test.local`, password: 'Same-Passw0rd!', answer: 'Green' }
@@ -134,7 +121,6 @@ test('T03: паролі зберігаються scrypt-хешем з індив
   assert.match(ha, /^scrypt\$17\$8\$1\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$/, 'формат scrypt$N$r$p$salt$hash')
   assert.notEqual(ha, hb, 'однаковий пароль дає різні хеші (сіль)')
   assert.notEqual(ha, crypto.createHash('md5').update(alice.password).digest('hex'), 'не MD5')
-  // Хеш адміністратора — не відомий MD5('admin123') з етапу 3 і не швидкий HMAC
   const adminHash = payloadOf(adminToken).data.password
   assert.notEqual(adminHash, '0192023a7bbd73250516f069df18b500')
   assert.match(adminHash, /^scrypt\$/)
@@ -191,7 +177,6 @@ test('T04: ліміт на обліковий запис — 6-та невдал
 test('T04: підміна X-Forwarded-For не обходить ліміт входу за IP', async () => {
   let blockedAt = 0
   for (let i = 1; i <= 25; i++) {
-    // кожна спроба — новий «IP» і новий e-mail, тож спрацювати може лише ліміт за реальною адресою клієнта
     const r = await login(`victim${i}.${RUN}@test.local`, 'guess', { 'X-Forwarded-For': randomIp() })
     if (r.status === 429) { blockedAt = i; break }
     assert.equal(r.status, 401)

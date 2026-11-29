@@ -1,8 +1,3 @@
-# Власні правила Semgrep під профіль «автентифікація» (варіант 19).
-# Застосовуються РАЗОМ зі стандартними наборами правил спільноти (каталог semgrep-rules/,
-# підмножина репозиторію github.com/semgrep/semgrep-rules: javascript/express, jsonwebtoken,
-# sequelize, lang, node-crypto, jose, passport-jwt, typescript/lang, generic/secrets).
-# Запуск — див. scan.sh.
 rules:
   - id: sqli-string-concatenation-login
     languages: [typescript, javascript]

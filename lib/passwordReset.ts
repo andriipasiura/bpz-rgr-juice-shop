@@ -1,11 +1,3 @@
-/*
- * T06 fix (RGR, variant 19): password reset requires a one-time token delivered out of band.
- * The security question alone is no longer enough to take over an account.
- *
- * - token: 32 random bytes (base64url), valid for 15 minutes, single use, bound to one e-mail;
- * - only the SHA-256 of the token is kept in memory;
- * - "delivery" is simulated by appending a message to logs/mail-outbox.jsonl (the lab has no SMTP).
- */
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -26,7 +18,6 @@ export function issueResetToken (email: string): void {
   fs.appendFileSync(OUTBOX, JSON.stringify({ to: normalize(email), subject: 'Password reset', token, sentAt: new Date().toISOString() }) + '\n')
 }
 
-/** Returns true only for a valid, unexpired token issued for this e-mail. The token is removed on any attempt. */
 export function consumeResetToken (email: unknown, token: unknown): boolean {
   const key = normalize(email)
   const entry = pending.get(key)

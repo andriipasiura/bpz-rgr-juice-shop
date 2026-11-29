@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Автоматизований аналіз захищеності — етапи 2 і 4 РГР (варіант 19).
-# Використання:  bash lab06_scanners/scan.sh <каталог-коду> <каталог-звітів>
-#   до виправлень:    bash lab06_scanners/scan.sh ../juice-shop-upstream lab06_scanners/before
-#   після виправлень: bash lab06_scanners/scan.sh .                      lab06_scanners/after
-# Потрібні: semgrep >= 1.100, npm >= 10, gitleaks >= 8.28.
 set -euo pipefail
 SRC="$(cd "$1" && pwd)"
 mkdir -p "$2"; OUT="$(cd "$2" && pwd)"

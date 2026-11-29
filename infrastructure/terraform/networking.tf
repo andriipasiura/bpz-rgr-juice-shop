@@ -168,7 +168,7 @@ resource "aws_lb_listener" "http" {
 resource "aws_iam_server_certificate" "juice_shop_tls" {
   name             = "${var.project_name}-tls-cert"
   certificate_body = file("${path.module}/certs/server.crt")
-  private_key      = file("${path.module}/certs/server.key") # T02: compromised Juice Shop key removed # vuln-code-snippet vuln-line iacLeakedKeyChallenge
+  private_key      = file("${path.module}/certs/server.key") # vuln-code-snippet vuln-line iacLeakedKeyChallenge
 
   lifecycle {
     create_before_destroy = true

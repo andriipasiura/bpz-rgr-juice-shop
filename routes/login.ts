@@ -31,8 +31,6 @@ export function login () {
 
   return (req: Request, res: Response, next: NextFunction) => {
     verifyPreLoginChallenges(req) // vuln-code-snippet hide-line
-    // T01 fix: parameterised query (bind) instead of string concatenation.
-    // T03 fix: the user is looked up by e-mail only; the password is checked with a salted scrypt hash.
     models.sequelize.query('SELECT * FROM Users WHERE email = $email AND deletedAt IS NULL', { bind: { email: String(req.body.email ?? '') }, model: UserModel, plain: true }) // vuln-code-snippet vuln-line loginAdminChallenge loginBenderChallenge loginJimChallenge
       .then((candidate) => { // vuln-code-snippet neutral-line loginAdminChallenge loginBenderChallenge loginJimChallenge
         const authenticatedUser = (candidate != null && security.verifyPassword(req.body.password, (candidate as UserModel).password)) ? candidate : null

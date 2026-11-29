@@ -29,7 +29,6 @@ import { IpFilter } from 'express-ipfilter'
 import securityTxt from 'express-security.txt'
 import { rateLimit } from 'express-rate-limit'
 
-/* Rate-limit key for per-account limits (T04/T06): normalised e-mail from the request body, falls back to the socket address */
 const accountKey = (req: Request) => 'acct:' + (String((req.body as { email?: unknown } | undefined)?.email ?? '').trim().toLowerCase() || (req.socket.remoteAddress ?? 'unknown'))
 import { getStream } from 'file-stream-rotator'
 import type { Request, Response, NextFunction } from 'express'
@@ -374,8 +373,6 @@ function configureApp (app: ReturnType<typeof express>, seq: typeof sequelize) {
 
   // vuln-code-snippet start resetPasswordMortyChallenge
   /* Rate limiting */
-  // T04/T06 fix: X-Forwarded-For is NOT trusted. The compose proxy (socat) is a plain TCP relay and never sets this header,
-  // so with 'trust proxy' enabled any client could pick its own req.ip and get a fresh rate-limit bucket per request.
   app.set('trust proxy', false)
   app.use('/rest/user/reset-password', rateLimit({ windowMs: 5 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }))
   app.use('/rest/user/reset-password', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, keyGenerator: accountKey, standardHeaders: true, legacyHeaders: false }))
@@ -634,7 +631,6 @@ function configureApp (app: ReturnType<typeof express>, seq: typeof sequelize) {
   }
 
   /* Custom Restful API */
-  /* T04 fix: failed logins are limited per client IP (20 / 5 min) and per account (5 / 15 min) */
   app.post('/rest/user/login',
     rateLimit({ windowMs: 5 * 60 * 1000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false }),
     rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, skipSuccessfulRequests: true, keyGenerator: accountKey, standardHeaders: true, legacyHeaders: false }),

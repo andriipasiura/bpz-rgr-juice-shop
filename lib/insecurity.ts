@@ -38,12 +38,8 @@ interface IAuthenticatedUsers {
   updateFrom: (req: Request, user: ResponseWithUser) => any
 }
 
-// Non-password digests (order ids, e-mail hashes for avatars etc.). NOT for passwords.
 export const hash = (data: string) => crypto.createHmac('sha256', process.env.HASH_PEPPER ?? 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex')
 
-/* T03 fix: passwords are stored with scrypt (memory-hard KDF) and a unique random salt per password.
- * Format: scrypt$<log2 N>$<r>$<p>$<salt base64>$<derived key base64>
- * Parameters follow the OWASP Password Storage Cheat Sheet (N=2^17, r=8, p=1). */
 const SCRYPT_LOG_N = 17
 const SCRYPT_R = 8
 const SCRYPT_P = 1
@@ -75,8 +71,6 @@ export const cutOffPoisonNullByte = (str: string) => {
   return str
 }
 
-// Updated to express-jwt 8 / jsonwebtoken 9 / jws 4: the accepted algorithm is pinned to RS256,
-// so "alg: none" and HS256-with-public-key tokens are rejected.
 export const isAuthorized = () => expressjwt({ secret: publicKey, algorithms: ['RS256'] })
 export const denyAll = () => expressjwt({ secret: crypto.randomBytes(32).toString('hex'), algorithms: ['HS256'] })
 export const authorize = (user = {}) => jwt.sign(user, privateKey, { expiresIn: '6h', algorithm: 'RS256' })

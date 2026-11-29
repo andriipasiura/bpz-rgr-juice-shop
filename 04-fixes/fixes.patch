@@ -18,17 +18,13 @@
  
  interface ResponseWithUser {
    status?: string
-@@ -38,7 +38,33 @@
+@@ -38,7 +38,29 @@
    updateFrom: (req: Request, user: ResponseWithUser) => any
  }
  
 -export const hash = (data: string) => crypto.createHash('md5').update(data).digest('hex')
-+// Non-password digests (order ids, e-mail hashes for avatars etc.). NOT for passwords.
 +export const hash = (data: string) => crypto.createHmac('sha256', process.env.HASH_PEPPER ?? 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex')
 +
-+/* T03 fix: passwords are stored with scrypt (memory-hard KDF) and a unique random salt per password.
-+ * Format: scrypt$<log2 N>$<r>$<p>$<salt base64>$<derived key base64>
-+ * Parameters follow the OWASP Password Storage Cheat Sheet (N=2^17, r=8, p=1). */
 +const SCRYPT_LOG_N = 17
 +const SCRYPT_R = 8
 +const SCRYPT_P = 1
@@ -53,14 +49,12 @@
  export const hmac = (data: string) => crypto.createHmac('sha256', 'pa4qacea4VK9t9nGv7yZtwmj').update(data).digest('hex')
  
  export const cutOffPoisonNullByte = (str: string) => {
-@@ -49,11 +75,20 @@
+@@ -49,11 +71,18 @@
    return str
  }
  
 -export const isAuthorized = () => expressJwt(({ secret: publicKey }) as any)
 -export const denyAll = () => expressJwt({ secret: '' + Math.random() } as any)
-+// Updated to express-jwt 8 / jsonwebtoken 9 / jws 4: the accepted algorithm is pinned to RS256,
-+// so "alg: none" and HS256-with-public-key tokens are rejected.
 +export const isAuthorized = () => expressjwt({ secret: publicKey, algorithms: ['RS256'] })
 +export const denyAll = () => expressjwt({ secret: crypto.randomBytes(32).toString('hex'), algorithms: ['HS256'] })
  export const authorize = (user = {}) => jwt.sign(user, privateKey, { expiresIn: '6h', algorithm: 'RS256' })
@@ -80,15 +74,7 @@
  export const sanitizeLegacy = (input = '') => input.replace(/<(?:\w+)\W+?[\w]/gi, '')
 --- /dev/null
 +++ b/lib/passwordReset.ts
-@@ -0,0 +1,38 @@
-+/*
-+ * T06 fix (RGR, variant 19): password reset requires a one-time token delivered out of band.
-+ * The security question alone is no longer enough to take over an account.
-+ *
-+ * - token: 32 random bytes (base64url), valid for 15 minutes, single use, bound to one e-mail;
-+ * - only the SHA-256 of the token is kept in memory;
-+ * - "delivery" is simulated by appending a message to logs/mail-outbox.jsonl (the lab has no SMTP).
-+ */
+@@ -0,0 +1,29 @@
 +import crypto from 'node:crypto'
 +import fs from 'node:fs'
 +import path from 'node:path'
@@ -109,7 +95,6 @@
 +  fs.appendFileSync(OUTBOX, JSON.stringify({ to: normalize(email), subject: 'Password reset', token, sentAt: new Date().toISOString() }) + '\n')
 +}
 +
-+/** Returns true only for a valid, unexpired token issued for this e-mail. The token is removed on any attempt. */
 +export function consumeResetToken (email: unknown, token: unknown): boolean {
 +  const key = normalize(email)
 +  const entry = pending.get(key)
@@ -132,14 +117,12 @@
        role: {
 --- a/routes/login.ts
 +++ b/routes/login.ts
-@@ -31,8 +31,11 @@
+@@ -31,8 +31,9 @@
  
    return (req: Request, res: Response, next: NextFunction) => {
      verifyPreLoginChallenges(req) // vuln-code-snippet hide-line
 -    models.sequelize.query(`SELECT * FROM Users WHERE email = '${req.body.email || ''}' AND password = '${security.hash(req.body.password || '')}' AND deletedAt IS NULL`, { model: UserModel, plain: true }) // vuln-code-snippet vuln-line loginAdminChallenge loginBenderChallenge loginJimChallenge
 -      .then((authenticatedUser) => { // vuln-code-snippet neutral-line loginAdminChallenge loginBenderChallenge loginJimChallenge
-+    // T01 fix: parameterised query (bind) instead of string concatenation.
-+    // T03 fix: the user is looked up by e-mail only; the password is checked with a salted scrypt hash.
 +    models.sequelize.query('SELECT * FROM Users WHERE email = $email AND deletedAt IS NULL', { bind: { email: String(req.body.email ?? '') }, model: UserModel, plain: true }) // vuln-code-snippet vuln-line loginAdminChallenge loginBenderChallenge loginJimChallenge
 +      .then((candidate) => { // vuln-code-snippet neutral-line loginAdminChallenge loginBenderChallenge loginJimChallenge
 +        const authenticatedUser = (candidate != null && security.verifyPassword(req.body.password, (candidate as UserModel).password)) ? candidate : null
@@ -168,14 +151,12 @@
      } catch (error) {
 --- a/routes/resetPassword.ts
 +++ b/routes/resetPassword.ts
-@@ -12,6 +12,24 @@
+@@ -12,6 +12,22 @@
  import { challenges, users } from '../data/datacache'
  import * as security from '../lib/insecurity'
  import { UserModel } from '../models/user'
 +import { issueResetToken, consumeResetToken } from '../lib/passwordReset'
 +
-+/* T06 fix, step 1: ask for a one-time reset token. The answer is always the same,
-+ * so the endpoint cannot be used to enumerate registered e-mails. */
 +export function requestPasswordReset () {
 +  return async ({ body }: Request, res: Response, next: NextFunction) => {
 +    try {
@@ -193,7 +174,7 @@
  
  export function resetPassword () {
    return async ({ body, connection }: Request, res: Response, next: NextFunction) => {
-@@ -19,6 +37,7 @@
+@@ -19,6 +35,7 @@
      const answer = body.answer
      const newPassword = body.new
      const repeatPassword = body.repeat
@@ -201,11 +182,10 @@
      if (!email || !answer) {
        next(new Error('Blocked illegal activity by ' + connection.remoteAddress))
        return
-@@ -31,6 +50,11 @@
+@@ -31,6 +48,10 @@
        res.status(401).send(res.__('New and repeated password do not match.'))
        return
      }
-+    // T06 fix, step 2: without a valid one-time token from the e-mail the security answer is not even checked
 +    if (!consumeResetToken(email, resetToken)) {
 +      res.status(401).send(res.__('Invalid or expired password reset token.'))
 +      return
@@ -235,17 +215,16 @@
  
 --- a/server.ts
 +++ b/server.ts
-@@ -28,6 +28,9 @@
+@@ -28,6 +28,8 @@
  // @ts-expect-error FIXME due to non-existing type definitions for express-security.txt
  import securityTxt from 'express-security.txt'
  import { rateLimit } from 'express-rate-limit'
 +
-+/* Rate-limit key for per-account limits (T04/T06): normalised e-mail from the request body, falls back to the socket address */
 +const accountKey = (req: Request) => 'acct:' + (String((req.body as { email?: unknown } | undefined)?.email ?? '').trim().toLowerCase() || (req.socket.remoteAddress ?? 'unknown'))
  import { getStream } from 'file-stream-rotator'
  import type { Request, Response, NextFunction } from 'express'
  
-@@ -92,7 +95,7 @@
+@@ -92,7 +94,7 @@
  import { getTagGroups } from './routes/tags'
  import { getUserProfile } from './routes/userProfile'
  import { serveAngularClient } from './routes/angular'
@@ -254,7 +233,7 @@
  import { serveLogFiles } from './routes/logfileServer'
  import { servePublicFiles } from './routes/fileServer'
  import { addMemory, getMemories } from './routes/memory'
-@@ -371,12 +374,11 @@
+@@ -371,12 +373,9 @@
  
    // vuln-code-snippet start resetPasswordMortyChallenge
    /* Rate limiting */
@@ -264,20 +243,17 @@
 -    max: 100,
 -    keyGenerator ({ headers, ip }: { headers: any, ip: any }) { return headers['X-Forwarded-For'] ?? ip } // vuln-code-snippet vuln-line resetPasswordMortyChallenge
 -  }))
-+  // T04/T06 fix: X-Forwarded-For is NOT trusted. The compose proxy (socat) is a plain TCP relay and never sets this header,
-+  // so with 'trust proxy' enabled any client could pick its own req.ip and get a fresh rate-limit bucket per request.
 +  app.set('trust proxy', false)
 +  app.use('/rest/user/reset-password', rateLimit({ windowMs: 5 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }))
 +  app.use('/rest/user/reset-password', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, keyGenerator: accountKey, standardHeaders: true, legacyHeaders: false }))
    // vuln-code-snippet end resetPasswordMortyChallenge
  
    // vuln-code-snippet start changeProductChallenge
-@@ -632,10 +634,15 @@
+@@ -632,10 +631,14 @@
    }
  
    /* Custom Restful API */
 -  app.post('/rest/user/login', login())
-+  /* T04 fix: failed logins are limited per client IP (20 / 5 min) and per account (5 / 15 min) */
 +  app.post('/rest/user/login',
 +    rateLimit({ windowMs: 5 * 60 * 1000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false }),
 +    rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, skipSuccessfulRequests: true, keyGenerator: accountKey, standardHeaders: true, legacyHeaders: false }),
@@ -356,7 +332,7 @@
    name             = "${var.project_name}-tls-cert"
    certificate_body = file("${path.module}/certs/server.crt")
 -  private_key      = "-----BEGIN RSA PRIVATE KEY-----\nMIICXAIBAAKBgQDNwqLEe9wgTXCbC7+RPdDbBbeqjdbs4kOPOIGzqLpXvJXlxxW8\niMz0EaM4BKUqYsIa+ndv3NAn2RxCd5ubVdJJcX43zO6Ko0TFEZx/65gY3BE0O6sy\nCEmUP4qbSd6exou/F+WTISzbQ5FBVPVmhnYhG/kpwt/cIxK5iUn5hm+4tQIDAQAB\nAoGBAI+8xiPoOrA+KMnG/T4jJsG6TsHQcDHvJi7o1IKC/hnIXha0atTX5AUkRRce\n95qSfvKFweXdJXSQ0JMGJyfuXgU6dI0TcseFRfewXAa/ssxAC+iUVR6KUMh1PE2w\nXLitfeI6JLvVtrBYswm2I7CtY0q8n5AGimHWVXJPLfGV7m0BAkEA+fqFt2LXbLty\ng6wZyxMA/cnmt5Nt3U2dAu77MzFJvibANUNHE4HPLZxjGNXN+a6m0K6TD4kDdh5H\nfUYLWWRBYQJBANK3carmulBwqzcDBjsJ0YrIONBpCAsXxk8idXb8jL9aNIg15Wum\nm2enqqObahDHB5jnGOLmbasizvSVqypfM9UCQCQl8xIqy+YgURXzXCN+kwUgHinr\nutZms87Jyi+D8Br8NY0+Nlf+zHvXAomD2W5CsEK7C+8SLBr3k/TsnRWHJuECQHFE\n9RA2OP8WoaLPuGCyFXaxzICThSRZYluVnWkZtxsBhW2W8z1b8PvWUE7kMy7Tnkze\nJS2LSnaNHoyxi7IaPQUCQCwWU4U+v4lD7uYBw00Ga/xt+7+UqFPlPVdz1yyr4q24\nZxaw0LgmuEvgU5dycq8N7JxjTubX0MIRR+G9fmDBBl8=\n-----END RSA PRIVATE KEY-----" # vuln-code-snippet vuln-line iacLeakedKeyChallenge
-+  private_key      = file("${path.module}/certs/server.key") # T02: compromised Juice Shop key removed # vuln-code-snippet vuln-line iacLeakedKeyChallenge
++  private_key      = file("${path.module}/certs/server.key") # vuln-code-snippet vuln-line iacLeakedKeyChallenge
  
    lifecycle {
      create_before_destroy = true
@@ -367,7 +343,7 @@
    name             = "${var.project_name}-tls-cert"
    certificate_body = file("${path.module}/certs/server.crt")
 -  private_key      = "-----BEGIN RSA PRIVATE KEY-----\nMIICXAIBAAKBgQDNwqLEe9wgTXCbC7+RPdDbBbeqjdbs4kOPOIGzqLpXvJXlxxW8\niMz0EaM4BKUqYsIa+ndv3NAn2RxCd5ubVdJJcX43zO6Ko0TFEZx/65gY3BE0O6sy\nCEmUP4qbSd6exou/F+WTISzbQ5FBVPVmhnYhG/kpwt/cIxK5iUn5hm+4tQIDAQAB\nAoGBAI+8xiPoOrA+KMnG/T4jJsG6TsHQcDHvJi7o1IKC/hnIXha0atTX5AUkRRce\n95qSfvKFweXdJXSQ0JMGJyfuXgU6dI0TcseFRfewXAa/ssxAC+iUVR6KUMh1PE2w\nXLitfeI6JLvVtrBYswm2I7CtY0q8n5AGimHWVXJPLfGV7m0BAkEA+fqFt2LXbLty\ng6wZyxMA/cnmt5Nt3U2dAu77MzFJvibANUNHE4HPLZxjGNXN+a6m0K6TD4kDdh5H\nfUYLWWRBYQJBANK3carmulBwqzcDBjsJ0YrIONBpCAsXxk8idXb8jL9aNIg15Wum\nm2enqqObahDHB5jnGOLmbasizvSVqypfM9UCQCQl8xIqy+YgURXzXCN+kwUgHinr\nutZms87Jyi+D8Br8NY0+Nlf+zHvXAomD2W5CsEK7C+8SLBr3k/TsnRWHJuECQHFE\n9RA2OP8WoaLPuGCyFXaxzICThSRZYluVnWkZtxsBhW2W8z1b8PvWUE7kMy7Tnkze\nJS2LSnaNHoyxi7IaPQUCQCwWU4U+v4lD7uYBw00Ga/xt+7+UqFPlPVdz1yyr4q24\nZxaw0LgmuEvgU5dycq8N7JxjTubX0MIRR+G9fmDBBl8=\n-----END RSA PRIVATE KEY-----" # vuln-code-snippet vuln-line iacLeakedKeyChallenge
-+  private_key      = file("${path.module}/certs/server.key") # T02: compromised Juice Shop key removed # vuln-code-snippet vuln-line iacLeakedKeyChallenge
++  private_key      = file("${path.module}/certs/server.key") # vuln-code-snippet vuln-line iacLeakedKeyChallenge
  
    lifecycle {
      create_before_destroy = true
