@@ -60,7 +60,7 @@ function readOutbox () {
   const file = process.env.MAIL_OUTBOX ?? path.join(ROOT, 'logs', 'mail-outbox.jsonl')
   const raw = fs.existsSync(file)
     ? fs.readFileSync(file, 'utf8')
-    : execSync('docker compose exec -T juice-shop cat logs/mail-outbox.jsonl', { cwd: ROOT, encoding: 'utf8' })
+    : execSync('docker compose exec -T juice-shop /nodejs/bin/node -e "process.stdout.write(require(\'fs\').readFileSync(\'logs/mail-outbox.jsonl\', \'utf8\'))"', { cwd: ROOT, encoding: 'utf8' })
   return raw.trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
 }
 
