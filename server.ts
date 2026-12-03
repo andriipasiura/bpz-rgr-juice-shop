@@ -28,6 +28,8 @@ import { IpFilter } from 'express-ipfilter'
 // @ts-expect-error FIXME due to non-existing type definitions for express-security.txt
 import securityTxt from 'express-security.txt'
 import { rateLimit } from 'express-rate-limit'
+
+const accountKey = (req: Request) => 'acct:' + (String((req.body as { email?: unknown } | undefined)?.email ?? '').trim().toLowerCase() || (req.socket.remoteAddress ?? 'unknown'))
 import { getStream } from 'file-stream-rotator'
 import type { Request, Response, NextFunction } from 'express'
 
@@ -92,7 +94,7 @@ import { getLanguageList } from './routes/languages'
 import { getTagGroups } from './routes/tags'
 import { getUserProfile } from './routes/userProfile'
 import { serveAngularClient } from './routes/angular'
-import { resetPassword } from './routes/resetPassword'
+import { resetPassword, requestPasswordReset } from './routes/resetPassword'
 import { serveLogFiles } from './routes/logfileServer'
 import { servePublicFiles } from './routes/fileServer'
 import { addMemory, getMemories } from './routes/memory'
@@ -371,12 +373,9 @@ function configureApp (app: ReturnType<typeof express>, seq: typeof sequelize) {
 
   // vuln-code-snippet start resetPasswordMortyChallenge
   /* Rate limiting */
-  app.enable('trust proxy')
-  app.use('/rest/user/reset-password', rateLimit({
-    windowMs: 5 * 60 * 1000,
-    max: 10,
-    validate: false
-  }))
+  app.set('trust proxy', false)
+  app.use('/rest/user/reset-password', rateLimit({ windowMs: 5 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }))
+  app.use('/rest/user/reset-password', rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, keyGenerator: accountKey, standardHeaders: true, legacyHeaders: false }))
   // vuln-code-snippet end resetPasswordMortyChallenge
 
   // vuln-code-snippet start changeProductChallenge
@@ -632,10 +631,14 @@ function configureApp (app: ReturnType<typeof express>, seq: typeof sequelize) {
   }
 
   /* Custom Restful API */
-  app.post('/rest/user/login', rateLimit({ windowMs: 5 * 60 * 1000, max: 10, validate: false }), login())
+  app.post('/rest/user/login',
+    rateLimit({ windowMs: 5 * 60 * 1000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false }),
+    rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, skipSuccessfulRequests: true, keyGenerator: accountKey, standardHeaders: true, legacyHeaders: false }),
+    login())
   app.get('/rest/user/change-password', utils.asyncHandler(changePassword()))
+  app.post('/rest/user/reset-password/request', utils.asyncHandler(requestPasswordReset()))
   app.post('/rest/user/reset-password', utils.asyncHandler(resetPassword()))
-  app.get('/rest/user/security-question', rateLimit({ windowMs: 5 * 60 * 1000, max: 10, validate: false }), utils.asyncHandler(securityQuestion()))
+  app.get('/rest/user/security-question', rateLimit({ windowMs: 5 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false }), utils.asyncHandler(securityQuestion()))
   app.get('/rest/user/whoami', utils.asyncHandler(retrieveLoggedInUser()))
   app.get('/rest/user/authentication-details', utils.asyncHandler(authenticatedUsers()))
   app.get('/rest/products/search', utils.asyncHandler(searchProducts()))
